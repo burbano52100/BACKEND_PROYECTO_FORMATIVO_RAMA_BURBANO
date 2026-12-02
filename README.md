@@ -22,15 +22,17 @@ llevaban a mano. Con esta API todo queda guardado en PostgreSQL y se puede consu
 
 ## Tecnologías
 
-- Python
-- FastAPI
-- PostgreSQL
-- SQLAlchemy
-- Pydantic
-- JWT (PyJWT)
-- bcrypt
-- pytest
-- Postman
+Versiones con las que se verificó el proyecto el 01/12/2026:
+
+- Python 3.15
+- FastAPI 0.163 + Uvicorn 0.54
+- PostgreSQL 18.6 (esquema `gastrosena`)
+- SQLAlchemy 2.1 + psycopg 3.3
+- Pydantic 2.14 (con `email-validator`)
+- JWT (PyJWT 2.15)
+- bcrypt 5
+- pytest 9.2 + httpx (para el `TestClient`)
+- Postman / Newman
 
 ## Carpetas del proyecto
 
@@ -59,12 +61,15 @@ api_proyecto_formativo/
 │   ├── 03_dcl.sql           # Usuario y permisos de la base de datos
 │   ├── 04_auditoria.sql     # Solo si la base ya existía: le agrega las columnas de auditoría
 │   └── 05_compatibilidad.sql # Solo si la base ya existía: renombra columnas al esquema actual
-├── docs/                    # Documento de requisitos y colección de Postman
-├── tests/                   # Pruebas con pytest
+├── docs/                    # Documento de requisitos y colección de Postman (89 peticiones)
+├── tests/                   # 119 pruebas con pytest (ver la sección Pruebas)
+├── ACTUALIZAR-BASE-DE-DATOS.bat # Ejecuta 04 y 05 sobre una base antigua sin borrar datos
 ├── pytest.ini               # Le dice a pytest que las funciones de prueba empiezan con prueba_
 ├── requirements.txt
-├── .env.example
-└── README.md
+├── .env.example             # Plantilla del .env
+├── README.md                # Este archivo
+├── GUIA_COMANDOS_API.md     # Todos los comandos (instalar, correr, probar cada ruta con curl)
+└── DOCUMENTACION_COMPLETA.md # Documento de trabajo detallado (no se sube a GitHub)
 ```
 
 Cada módulo (usuarios, fichas, menús, reservas, cartera, inventario, recetas, sugerencias y reportes)
@@ -84,14 +89,21 @@ tiene su archivo en cada carpeta. Una petición pasa así:
 
 ## Cómo instalarlo (Windows)
 
+Todos los comandos se ejecutan en **PowerShell** desde la carpeta `api_proyecto_formativo` (la que tiene `requirements.txt`), no desde `app\`.
+
 1. Crear el entorno virtual e instalar las librerías:
 
    ```powershell
    python -m venv venv
    .\venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
+   python -m pip install -r requirements.txt
    ```
- 2. Recrear la base de datos con el esquema actual y ejecutar los scripts **en orden** (pide la contraseña de postgres, que en este proyecto se dejó en `1234`):
+
+   Si PowerShell no deja activar el entorno: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` y repetir la activación.
+
+   > **Si movió o copió la carpeta del proyecto:** los ejecutables del entorno (`uvicorn.exe`, `pytest.exe`, `pip.exe`) guardan la ruta vieja y dejan de funcionar **sin mostrar ningún error**. Use siempre la forma `python -m ...` (como en esta guía), que sí funciona, o borre la carpeta `venv` y vuelva a crearla.
+
+2. Recrear la base de datos con el esquema actual y ejecutar los scripts **en orden** (pide la contraseña de postgres, que en este proyecto se dejó en `1234`):
 
    ```powershell
    $psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
@@ -117,13 +129,38 @@ tiene su archivo en cada carpeta. Una petición pasa así:
    ```powershell
    python -c "import secrets; print(secrets.token_hex(32))"
    ```
+   Variables que lee la API (`app/core/config.py`): `bd_servidor`, `bd_puerto`, `bd_nombre`, `bd_usuario`, `bd_contrasena`,
+   `clave_secreta_jwt`, `minutos_token_acceso`, `dias_token_renovar`, `origenes_cors`, `hora_apertura` y `hora_cierre`.
+   Cualquier otra variable del `.env` (por ejemplo `DB_SCHEMA`, `JWT_ALGORITHM`, `MAX_LOGIN_ATTEMPTS`, `HORA_INICIO_RESERVAS`...) **se ignora**:
+   esos valores están fijos en el código. Si `hora_apertura` y `hora_cierre` no están, se usan 7 y 21.
 4. Correr la API:
 
    ```powershell
-   uvicorn app.main:aplicacion --reload
+   python -m uvicorn app.main:aplicacion --reload
    ```
+
+   Al arrancar, la API revisa que la base tenga todas las columnas actuales; si falta alguna no arranca y dice cuáles faltan.
 5. Abrir **http://localhost:8000/docs**, iniciar sesión en `POST /api/v1/autenticacion/ingresar`, copiar el `token_acceso`
-   y pegarlo en el botón **Authorize**.
+   y pegarlo en el botón **Authorize**. Para detener la API: `Ctrl+C`.
+
+### Uso diario (ya instalado)
+
+```powershell
+cd "<carpeta del proyecto>\api_proyecto_formativo"
+.\venv\Scripts\Activate.ps1
+python -m uvicorn app.main:aplicacion --reload
+```
+
+| URL | Qué es |
+| --- | --- |
+| http://localhost:8000/ | Mensaje de que la API funciona (pública) |
+| http://localhost:8000/docs | Swagger: probar todas las rutas con el botón **Authorize** |
+| http://localhost:8000/redoc | Documentación en formato ReDoc |
+| http://localhost:8000/openapi.json | Especificación OpenAPI |
+
+> Los datos de prueba (`02_dml.sql`) usan fechas **relativas al día en que se cargaron**: el "menú de hoy" es el del día de la carga.
+> Si los cargó otro día, `GET /menus/hoy` responde 404 y los indicadores de hoy salen en 0. Para tener datos "de hoy" otra vez,
+> vuelva a ejecutar `01_ddl.sql`, `02_dml.sql` y `03_dcl.sql` (borra todos los datos).
 
 ## Usuarios de prueba
 
@@ -216,7 +253,7 @@ Todos los errores salen con la misma forma: `{"detalle": "El menú no existe"}`.
 | 403     | El rol no tiene permiso; al iniciar sesión también sale si la cuenta está bloqueada o inactiva (en rutas con token esos casos salen 401)                                                     |
 | 404     | El registro no existe                                                                                                                                                                             |
 | 409     | Ya existe un registro con un valor que no se puede repetir (correo, documento, código de la ficha, menú del día, código de barras, nombre de la receta o una segunda reserva del mismo menú) |
-| 422     | Datos inválidos: falta un campo, tipo incorrecto, correo mal formado, precio negativo, `saltar < 0` o `limite` fuera de 1..100. Los enums inválidos que se revisan en el servicio salen 400      |
+| 422     | Datos inválidos: falta un campo, tipo incorrecto, correo mal formado, precio negativo, `saltar < 0` o `limite` fuera de 1..100. Los enums inválidos que se revisan en el servicio salen 400. Los campos que no existen en el esquema **se ignoran** (no dan 422): por ejemplo, mandar `valor` al reservar no cambia el precio      |
 | 500     | Error interno. Al usuario solo le sale "Ocurrió un error interno, intente más tarde"; el detalle técnico queda en la consola del servidor. Si la BD tiene columnas antiguas, arranca fallando con la lista de columnas faltantes                     |
 
 En **/docs** cada ruta dice qué hace, qué rol necesita y qué errores puede responder.
@@ -244,17 +281,70 @@ No hay que hacer nada en cada servicio: `core/permisos.py` guarda en la sesión 
 
 ## Pruebas
 
-**Estado verificado (24/11/2026):** base `gastrosena_db` recreada con 11 tablas; `postgres` y `api_gastrosena` con contraseña `1234` solo para desarrollo; `59/59` pruebas en verde.
+**Estado verificado (01/12/2026):** **119 pruebas: 118 pasan y 1 está marcada como error conocido (`xfail`)**, ver [Errores conocidos](#errores-conocidos).
+Se corrieron dos veces seguidas contra una base de prueba recién creada y dieron lo mismo. La API también arrancó con
+`python -m uvicorn` contra `gastrosena_db` y respondió `/`, `/docs`, el inicio de sesión y los indicadores.
 
-- **pytest**: hay 59 pruebas en la carpeta `tests` (incluye la auditoría, los errores 409 y 500 y que cada ruta esté documentada). Crean datos, entonces es mejor correrlas con una base de datos de prueba.
-  ```powershell
-  pytest -v
-  ```
+| Archivo | Pruebas | Qué revisa |
+| --- | ---: | --- |
+| `test_auth.py` | 10 | Inicio de sesión, tokens (falso, vencido, renovar), perfil, bloqueo por 5 intentos y cambio de contraseña |
+| `test_usuarios.py` | 14 | Usuarios (crear, repetidos, validaciones, desactivar, beneficiario) y fichas (crear, eliminar, estadísticas) |
+| `test_menus_reservas.py` | 13 | Menú de hoy según el rol, un menú por día, cupos, agotado, reservar, cancelar, ver ajena y marcar pago |
+| `test_cartera.py` | 5 | Deuda vencida, pago mayor que la deuda, pago completo y mi cuenta |
+| `test_inventario.py` | 5 | Stock inicial en el kardex, salidas, mermas, estados del stock y material usado por una receta |
+| `test_recetas_sugerencias_reportes.py` | 7 | Costo y margen de recetas, sugerencias, buzón, reportes e indicadores |
+| `test_auditoria_y_errores.py` | 5 | Quién crea y modifica (auditoría), 409, 500 sin detalles técnicos y que cada ruta esté documentada |
+| `test_funciones_internas.py` | 14 | Funciones sin base de datos: contraseñas, huella, tokens, horario, paginación, periodos del reporte, estado del stock y precio por rol |
+| `test_rutas_completas.py` | 46 | Al menos una prueba para **cada una de las 54 operaciones** y los casos de error que faltaban (404, 405, 409, 422, filtros, abonos, etc.) |
+
+Las pruebas **crean datos**, así que lo mejor es correrlas en una base aparte (`gastrosena_pruebas`) para no llenar `gastrosena_db`.
+La variable `bd_nombre` que se pone en la consola tiene prioridad sobre la del `.env`:
+
+```powershell
+# 1. Crear (o reiniciar) la base de pruebas con los mismos scripts
+$env:PGPASSWORD = "1234"
+$psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
+& $psql -h localhost -U postgres -c "DROP DATABASE IF EXISTS gastrosena_pruebas"
+& $psql -h localhost -U postgres -c "CREATE DATABASE gastrosena_pruebas"
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\01_ddl.sql
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\02_dml.sql
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\03_dcl.sql
+Remove-Item Env:PGPASSWORD
+
+# 2. Correr las pruebas contra esa base
+$env:bd_nombre = "gastrosena_pruebas"
+python -m pytest -v
+Remove-Item Env:bd_nombre   # para volver a usar gastrosena_db
+```
+
+Otros ejemplos: `python -m pytest tests\test_auth.py -v` (un archivo) o `python -m pytest -k reserva -v` (por nombre).
+Varias pruebas usan los datos de `02_dml.sql` (por ejemplo, que Carlos deba $10.000 o que exista el menú de hoy), por eso
+**fallan si se corren contra una base cargada otro día o modificada a mano**.
+
 - **Postman**: importar `docs/GastroSENA_API.postman_collection.json` y correrla con el Collection Runner (89 peticiones).
   Las peticiones de iniciar sesión guardan los tokens solas en las variables.
   Trae casos que salen bien y casos que fallan a propósito: datos inválidos (422), registros repetidos (409), registros que no existen (404),
   sin token o con token vencido (401), rol sin permiso (403) y las reglas del negocio (400).
   También se puede correr desde la consola con Newman: `newman run docs/GastroSENA_API.postman_collection.json`
+
+## Errores conocidos
+
+Encontrados al probar todas las funciones el 01/12/2026. No se cambió el código de la API; quedan anotados para corregirlos.
+
+1. **La cartera no cobra los almuerzos nuevos de un instructor que ya pagó todo.**
+   `calcular_deuda` (en `services/cartera_service.py`) suma solo los consumos **sin pagar**
+   (`cartera_repository.listar_consumos` filtra `PENDIENTE` y `NO_PAGADO`), pero resta **todos** los pagos que el instructor ha hecho.
+   Cuando un pago salda la deuda, sus consumos pasan a `PAGADO` y dejan de sumarse, pero el pago se sigue restando:
+   el instructor queda con "saldo a favor" y los almuerzos siguientes no aparecen como deuda.
+   Ejemplo comprobado: consume $5.000, paga $5.000, vuelve a consumir $5.000 → la API muestra `saldo: 0` y `AL_DIA` con 1 almuerzo pendiente.
+   En los datos de prueba se ve con Jorge (id 4): `total_consumido: 0`, `total_pagado: 10000`, `saldo: -10000`.
+   **Arreglo sugerido:** que `listar_consumos` traiga todos los consumos de tipo `INSTRUCTOR` que no estén `CANCELADA`
+   (incluidos los `PAGADO`). La prueba `prueba_deuda_nueva_despues_de_pagar_todo` está marcada con `xfail(strict=True)`:
+   cuando se corrija, pytest avisará y habrá que quitarle la marca.
+2. **Los ejecutables del entorno virtual no funcionan si la carpeta se movió** (ver el paso 1 de la instalación). Use `python -m uvicorn` y `python -m pytest`.
+3. **El `.env` actual trae variables que la API no lee** (`DB_SCHEMA`, `JWT_ALGORITHM`, `MAX_LOGIN_ATTEMPTS`, `LOCKOUT_MINUTES`,
+   `HORA_INICIO_RESERVAS`, `HORA_FIN_RESERVAS`, `DIAS_ALERTA_VENCIMIENTO`, `PORCENTAJE_STOCK_CRITICO`, `DIAS_PLAZO_PAGO`).
+   Cambiarlas no hace nada; el horario se cambia con `hora_apertura` y `hora_cierre` (ver `.env.example`).
 
 ## Integrantes
 

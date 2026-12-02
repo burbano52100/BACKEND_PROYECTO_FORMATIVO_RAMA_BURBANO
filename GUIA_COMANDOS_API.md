@@ -2,7 +2,7 @@
 
 API REST de reservas de almuerzos del SENA Tecnoparque Yamboró. Python + FastAPI + PostgreSQL (esquema `gastrosena`). Todos los endpoints de módulos empiezan con `/api/v1`.
 
-Estado verificado el 24/11/2026: base `gastrosena_db` creada con 11 tablas, 4 bases en el servidor (`gastrosena_db` y las del sistema), y 59/59 pruebas en verde.
+Estado verificado el 01/12/2026: base `gastrosena_db` con 11 tablas en PostgreSQL 18.6; la API arranca con `python -m uvicorn` y responde; **119 pruebas: 118 pasan y 1 es un error conocido marcado como `xfail`** (la cartera, ver la sección 8). Las pruebas se corrieron en una base aparte, `gastrosena_pruebas`.
 
 ## Carpetas clave del código (subrayadas)
 
@@ -18,7 +18,7 @@ Estas son las carpetas que hacen funcionar la API; si falta alguna, no arranca o
   - **<u>app/core/</u>** — configuración, JWT, contraseñas, permisos, errores y horario de reservas.
   - **<u>app/database/</u>** — conexión, sesiones y auditoría; `obtener_bd()` se usa en cada petición.
 - **<u>database/</u>** — scripts SQL (tablas, datos de prueba, usuario y auditoría); sin ellos no hay base de datos.
-- **<u>tests/</u>** — 59 pruebas automáticas que validan cada módulo.
+- **<u>tests/</u>** — 119 pruebas automáticas: cada módulo, cada una de las 54 operaciones y las funciones internas.
 - **<u>docs/</u>** — colección de Postman y documento de requisitos (apoyo, no ejecución).
 
 Todo lo de abajo se ejecuta en **PowerShell**, desde la raíz del proyecto:
@@ -36,8 +36,8 @@ No es un proyecto Node: **no hay `npm run dev`**. El equivalente es `uvicorn ...
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-pip list
+python -m pip install -r requirements.txt
+python -m pip list
 ```
 
 Si PowerShell bloquea la activación:
@@ -46,6 +46,8 @@ Si PowerShell bloquea la activación:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\venv\Scripts\Activate.ps1
 ```
+
+> **Importante:** el `venv` (y el `.venv` de VS Code) de esta carpeta se crearon cuando el proyecto estaba en `...\PORTAFOLIO\...`. Después de mover un entorno virtual, `uvicorn.exe`, `pytest.exe` y `pip.exe` quedan apuntando a la ruta vieja y **no hacen nada ni muestran error**. Por eso esta guía usa `python -m uvicorn`, `python -m pytest` y `python -m pip`, que sí funcionan. Para arreglarlo de raíz: borrar la carpeta `venv` y volver a ejecutar los comandos de arriba.
 
 ---
 
@@ -111,6 +113,15 @@ hora_cierre=21
 
 `clave_secreta_jwt` es obligatoria: si falta, tiene menos de 32 caracteres o parece un ejemplo, la API no arranca. El valor de arriba es solo de desarrollo; cámbielo en producción por el generado con `python -c "import secrets; print(secrets.token_hex(32))"`.
 
+Solo esas 11 variables se leen. Las demás que aparecen en el `.env` actual (`DB_SCHEMA`, `JWT_ALGORITHM`, `MAX_LOGIN_ATTEMPTS`, `LOCKOUT_MINUTES`, `HORA_INICIO_RESERVAS`, `HORA_FIN_RESERVAS`, `DIAS_ALERTA_VENCIMIENTO`, `PORCENTAJE_STOCK_CRITICO`, `DIAS_PLAZO_PAGO`) se ignoran: esos valores están fijos en el código. Si faltan `hora_apertura`/`hora_cierre` se usan 7 y 21.
+
+Cualquier variable también se puede poner solo para la consola actual, y tiene prioridad sobre el `.env` (así se corren las pruebas en otra base):
+
+```powershell
+$env:bd_nombre = "gastrosena_pruebas"
+Remove-Item Env:bd_nombre
+```
+
 ---
 
 ## 4. Correr la API
@@ -118,17 +129,19 @@ hora_cierre=21
 Modo desarrollo (recarga automática):
 
 ```powershell
-uvicorn app.main:aplicacion --reload
+python -m uvicorn app.main:aplicacion --reload
 ```
 
 Equivalentes:
 
 ```powershell
-python -m uvicorn app.main:aplicacion --reload
-uvicorn app.main:app --reload
-uvicorn app.main:aplicacion --reload --host 0.0.0.0 --port 8000
-uvicorn app.main:aplicacion --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --reload                                   # app es otro nombre de aplicacion
+python -m uvicorn app.main:aplicacion --reload --host 0.0.0.0 --port 8000 # visible en la red local
+python -m uvicorn app.main:aplicacion --host 0.0.0.0 --port 8000          # sin recarga automática
+uvicorn app.main:aplicacion --reload                                      # solo si el venv no se movió de carpeta
 ```
+
+Al arrancar, la API revisa que la base tenga las columnas actuales. Si no, se detiene con "La base de datos está desactualizada; faltan: ..." (ver la sección 9).
 
 URLs:
 
@@ -345,6 +358,8 @@ curl.exe -s -X PATCH "$base/reservas/1/pago" -H $auth -H "Content-Type: applicat
 
 Estados usados: `RESERVADO`, `PENDIENTE` (instructor), `PAGADO`, `NO_PAGADO`, `CANCELADA`. Solo se puede reservar/cancelar de 7:00 a 21:00, hora de Colombia (UTC-5) (`hora_apertura`/`hora_cierre` del `.env`).
 
+Al reservar solo se lee `menu_id`: si se manda `valor` o `estado` se ignoran y el precio lo pone la API según el rol. Una reserva cancelada no cuenta, así que se puede volver a reservar el mismo menú.
+
 ### 6.6 Cartera — `/cartera`
 
 ```powershell
@@ -367,6 +382,8 @@ curl.exe -s "$base/cartera/2/pagos" -H $auth -H "Content-Type: application/json"
 ```
 
 Métodos de pago: `EFECTIVO`, `TRANSFERENCIA`, `NOMINA`.
+
+> **Error conocido:** si un instructor paga toda su deuda y después vuelve a almorzar, el almuerzo nuevo no aparece como deuda (la cartera resta los pagos viejos). Ver "Errores conocidos" en el `README.md`.
 
 ### 6.7 Inventario — `/inventario`
 
@@ -403,6 +420,8 @@ curl.exe -s "$base/inventario/kardex?material_id=1&tipo=SALIDA&saltar=0&limite=1
 ```
 
 Tipos de movimiento: `ENTRADA`, `SALIDA`, `MERMA`. Categorías: `PROTEINA`, `GRANO`, `VERDURA`, `FRUTA`, `LACTEO`, `ABARROTE`, `DESECHABLE`. Unidades: `KG`, `G`, `L`, `ML`, `UND`. Estados de stock: `BUENO`, `BAJO`, `CRITICO`, `VENCIENDO`.
+
+El stock solo cambia con movimientos: si se manda `stock` en el `PUT` del material se ignora. El kardex solo filtra por `material_id` y `tipo` (más `saltar` y `limite`).
 
 ### 6.8 Recetas — `/recetas` (solo encargado)
 
@@ -533,13 +552,45 @@ Periodos válidos: `dia`, `semana`, `mes`, `anio`.
 
 ## 8. Pruebas
 
+Las pruebas **crean datos** y varias esperan los datos de `02_dml.sql` tal como quedan el día que se cargan (por ejemplo, que exista el menú de hoy y que Carlos deba $10.000). Por eso se corren en una base aparte, `gastrosena_pruebas`, creada con los mismos scripts:
+
 ```powershell
-pytest -v
-pytest tests\test_auth.py -v
-pytest -k reserva -v
+$env:PGPASSWORD = "1234"
+$psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
+& $psql -h localhost -U postgres -c "DROP DATABASE IF EXISTS gastrosena_pruebas"
+& $psql -h localhost -U postgres -c "CREATE DATABASE gastrosena_pruebas"
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\01_ddl.sql
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\02_dml.sql
+& $psql -h localhost -U postgres -d gastrosena_pruebas -f database\03_dcl.sql
+Remove-Item Env:PGPASSWORD
 ```
 
-Las pruebas crean datos: mejor correrlas contra una base de prueba.
+Correr las pruebas contra esa base (la variable de la consola le gana al `.env`):
+
+```powershell
+$env:bd_nombre = "gastrosena_pruebas"
+python -m pytest -v                       # todas (119)
+python -m pytest tests\test_auth.py -v    # un archivo
+python -m pytest -k reserva -v            # las que tengan "reserva" en el nombre
+python -m pytest -rx                      # muestra el motivo de la prueba marcada como xfail
+Remove-Item Env:bd_nombre                 # volver a usar gastrosena_db
+```
+
+Resultado esperado: `118 passed, 1 xfailed`. La prueba `xfail` es `prueba_deuda_nueva_despues_de_pagar_todo` y está marcada a propósito porque muestra un error conocido de la cartera (ver "Errores conocidos" en el `README.md`). Si un día sale `XPASS` con error, es porque ya se corrigió: quite la marca `@pytest.mark.xfail`.
+
+| Archivo | Pruebas |
+|---|---:|
+| `tests/test_auth.py` | 10 |
+| `tests/test_usuarios.py` | 14 |
+| `tests/test_menus_reservas.py` | 13 |
+| `tests/test_cartera.py` | 5 |
+| `tests/test_inventario.py` | 5 |
+| `tests/test_recetas_sugerencias_reportes.py` | 7 |
+| `tests/test_auditoria_y_errores.py` | 5 |
+| `tests/test_funciones_internas.py` | 14 (funciones sin base de datos) |
+| `tests/test_rutas_completas.py` | 46 (cada una de las 54 operaciones y los errores que faltaban) |
+
+`tests/conftest.py` abre el horario de reservas de 0 a 24 para que las pruebas funcionen a cualquier hora, y `tests/ayudas.py` inicia sesión con cada rol y trae funciones para crear usuarios, menús y materiales de prueba.
 
 Postman / Newman:
 
@@ -573,3 +624,12 @@ netstat -ano | findstr :8000
 ```
 
 Si la API no arranca y dice "La base de datos está desactualizada; faltan: ...", ejecuta el paso 2 de la sección Base de datos (recrear o aplicar `04_auditoria.sql` y `05_compatibilidad.sql`) y vuelve a correr `uvicorn`. El error 500 genérico al iniciar sesión también aparecía por esa causa: la columna esperada era `usuarios.contrasena` y la base antigua tenía `password_hash`.
+
+| Problema | Causa | Solución |
+|---|---|---|
+| `uvicorn ...` o `pytest` no hacen nada y no muestran error | El entorno virtual se creó en otra carpeta | Usar `python -m uvicorn ...` / `python -m pytest`, o recrear el `venv` |
+| `GET /menus/hoy` responde 404 "Todavía no hay menú para hoy" | Los datos de prueba se cargaron otro día (sus fechas son relativas al día de la carga) | Crear el menú de hoy con `POST /menus` o recargar `01`, `02` y `03` (borra los datos) |
+| Las pruebas fallan con 404 del menú de hoy o con la deuda de Carlos | Se corrieron contra una base vieja o modificada | Recrear `gastrosena_pruebas` (sección 8) y correrlas ahí |
+| Reservar responde 400 "Solo se puede reservar entre las 7:00 y las 21:00" | Fuera del horario (hora de Colombia) | Probar dentro del horario o cambiar `hora_apertura`/`hora_cierre` en el `.env` |
+| `clave_secreta_jwt debe tener al menos 32 caracteres...` | Falta la clave o es corta | Generarla con `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `[WinError 10048]` al arrancar | El puerto 8000 ya está ocupado | Cerrar la otra API o usar `--port 8001` |
